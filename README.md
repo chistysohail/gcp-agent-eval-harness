@@ -1,3 +1,5 @@
+<img width="1344" height="756" alt="gcp project 7" src="https://github.com/user-attachments/assets/07470c87-425e-4a3e-9301-9435c2b16f7d" />
+
 # GCP Agent Eval Harness (`gcp-agent-eval-harness`)
 
 Automated evaluation harness and CI/CD merge gate for industrial **OT/SCADA AI Agents** (built as the companion verification suite for `gcp-langgraph-scada-hitl`).
