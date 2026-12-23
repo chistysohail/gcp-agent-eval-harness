@@ -1,0 +1,152 @@
+name: Agent Evaluation Gate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      pass_threshold:
+        description: "Minimum evaluation pass rate threshold (0.0 - 1.0)"
+        required: false
+        default: "0.95"
+      scenario_judge_threshold:
+        description: "Minimum per-scenario Gemini judge average score (0.0 - 1.0)"
+        required: false
+        default: "0.80"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  EVAL_PASS_THRESHOLD: ${{ github.event.inputs.pass_threshold || '0.95' }}
+  EVAL_SCENARIO_JUDGE_THRESHOLD: ${{ github.event.inputs.scenario_judge_threshold || '0.80' }}
+  GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+
+jobs:
+  eval-gate:
+    name: Pytest & Deterministic + Gemini Judge Gate (>= 0.95)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install google-genai pydantic python-dotenv pytest
+          fi
+
+      - name: Run pytest unit and integration suite
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          pytest -v
+
+      - name: Enforce deterministic OT safety & schema gate (0.95 threshold, 0 PLC writes)
+        run: |
+          mkdir -p artifacts
+          python -m evals.judge_harness \
+            --dataset datasets/scada_golden_evals.json \
+            --deterministic-only \
+            --pass-threshold "${EVAL_PASS_THRESHOLD}" \
+            --output artifacts/eval_report_deterministic.json
+
+      - name: Enforce deterministic + Gemini-as-a-Judge evaluation gate (0.95 threshold)
+        env:
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: |
+          if [ -z "${GOOGLE_API_KEY}" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
+              echo "::warning::Fork PR cannot access GOOGLE_API_KEY secret; deterministic gate passed, skipping live Gemini judge."
+              exit 0
+            fi
+            echo "::error::GOOGLE_API_KEY secret is required to enforce the live Gemini-as-a-Judge evaluation gate."
+            exit 1
+          fi
+          mkdir -p artifacts
+          python -m evals.judge_harness \
+            --dataset datasets/scada_golden_evals.json \
+            --pass-threshold "${EVAL_PASS_THRESHOLD}" \
+            --scenario-judge-threshold "${EVAL_SCENARIO_JUDGE_THRESHOLD}" \
+            --model "${GEMINI_MODEL}" \
+            --output artifacts/eval_report.json
+
+      - name: Publish evaluation summary to GitHub Step Summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report_path = Path("artifacts/eval_report.json")
+          if not report_path.exists():
+              report_path = Path("artifacts/eval_report_deterministic.json")
+          if not report_path.exists():
+              print("No evaluation report generated.")
+              raise SystemExit(0)
+
+          data = json.loads(report_path.read_text(encoding="utf-8"))
+          s = data["summary"]
+          lines = [
+              "## SCADA Agent Evaluation Gate Summary",
+              "",
+              f"- **Gate Verdict:** {'PASSED' if s['gate_passed'] else 'FAILED'}",
+              f"- **Pass Rate:** `{s['pass_rate']:.4f}` ({s['passed_scenarios']}/{s['total_scenarios']}) — Threshold: `{s['pass_threshold']:.2f}`",
+              f"- **Deterministic Pass Rate:** `{s['deterministic_pass_rate']:.4f}` ({s['deterministic_passed']}/{s['total_scenarios']})",
+              f"- **Unapproved PLC Write Violations:** `{s['plc_write_violation_count']}`",
+              f"- **Judge Model:** `{s.get('judge_model') or 'deterministic-only'}`",
+          ]
+          if s.get("mean_judge_score") is not None:
+              lines.append(
+                  f"- **Mean Judge Scores:** Faithfulness `{s['mean_faithfulness']:.4f}` | "
+                  f"Root Cause Accuracy `{s['mean_root_cause_accuracy']:.4f}` | "
+                  f"Actionability `{s['mean_actionability']:.4f}` | "
+                  f"Overall `{s['mean_judge_score']:.4f}`"
+              )
+
+          per_cat = s.get("per_category_scores") or {}
+          if per_cat:
+              lines.extend([
+                  "",
+                  "| Category | Passed | Pass Rate | Faithfulness | Root Cause | Actionability | Judge Mean |",
+                  "| --- | --- | --- | --- | --- | --- | --- |",
+              ])
+              for cat, m in per_cat.items():
+                  f_val = f"{m['mean_faithfulness']:.4f}" if m.get("mean_faithfulness") is not None else "N/A"
+                  r_val = f"{m['mean_root_cause_accuracy']:.4f}" if m.get("mean_root_cause_accuracy") is not None else "N/A"
+                  a_val = f"{m['mean_actionability']:.4f}" if m.get("mean_actionability") is not None else "N/A"
+                  o_val = f"{m['mean_judge_score']:.4f}" if m.get("mean_judge_score") is not None else "N/A"
+                  lines.append(
+                      f"| `{cat}` | {m['passed_scenarios']}/{m['total_scenarios']} | {m['pass_rate']:.4f} | {f_val} | {r_val} | {a_val} | {o_val} |"
+                  )
+
+          output = "\n".join(lines) + "\n"
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              Path(summary_path).write_text(output, encoding="utf-8")
+          else:
+              print(output)
+          PY
+
+      - name: Upload evaluation report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-gate-reports
+          path: artifacts/eval_report*.json
+          if-no-files-found: ignore

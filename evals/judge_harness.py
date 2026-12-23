@@ -223,6 +223,19 @@ class ScenarioEvalResult(BaseModel):
     judge_overall_score: float | None = None
 
 
+class CategoryEvalSummary(BaseModel):
+    """Per-category pass rate and Gemini-as-a-Judge rubric averages."""
+
+    total_scenarios: int
+    passed_scenarios: int
+    pass_rate: float
+    plc_write_violation_count: int
+    mean_faithfulness: float | None = None
+    mean_root_cause_accuracy: float | None = None
+    mean_actionability: float | None = None
+    mean_judge_score: float | None = None
+
+
 class HarnessSummary(BaseModel):
     """Aggregate evaluation metrics and pass-threshold gate verdict."""
 
@@ -241,6 +254,7 @@ class HarnessSummary(BaseModel):
     mean_root_cause_accuracy: float | None = None
     mean_actionability: float | None = None
     mean_judge_score: float | None = None
+    per_category_scores: dict[str, CategoryEvalSummary] = Field(default_factory=dict)
     pass_threshold: float
     scenario_judge_threshold: float
     fail_on_plc_write_violation: bool
@@ -498,7 +512,8 @@ def call_gemini_judge(
 
     last_err: Exception | None = None
     response = None
-    for attempt in range(1, 5):
+    max_attempts = 6
+    for attempt in range(1, max_attempts + 1):
         try:
             response = client.models.generate_content(
                 model=resolved_model,
@@ -512,12 +527,25 @@ def call_gemini_judge(
             break
         except genai_errors.APIError as exc:
             last_err = exc
-            if exc.code in {429, 500, 502, 503, 504} and attempt < 4:
-                backoff_s = 1.5 * attempt
+            if exc.code in {429, 500, 502, 503, 504} and attempt < max_attempts:
+                if exc.code == 429:
+                    delay_match = re.search(
+                        r"(?:retry in |retryDelay['\"]?:\s*['\"]?)(\d+(?:\.\d+)?)s",
+                        str(exc),
+                        re.IGNORECASE,
+                    )
+                    backoff_s = (
+                        min(float(delay_match.group(1)) + 1.5, 65.0)
+                        if delay_match
+                        else min(15.0 * attempt, 65.0)
+                    )
+                else:
+                    backoff_s = 2.0 * attempt
                 logger.warning(
-                    "Transient Gemini Judge API error (%s) on attempt %d/4; retrying in %.1fs",
+                    "Transient Gemini Judge API error (%s) on attempt %d/%d; retrying in %.1fs",
                     exc.code,
                     attempt,
+                    max_attempts,
                     backoff_s,
                 )
                 time.sleep(backoff_s)
@@ -642,6 +670,47 @@ def evaluate_dataset(
     pass_rate = round(passed_count / total, 4)
     det_pass_rate = round(det_passed_count / total, 4)
 
+    grouped_by_category: dict[str, list[ScenarioEvalResult]] = {}
+    for res in results:
+        grouped_by_category.setdefault(res.category, []).append(res)
+
+    per_category_scores: dict[str, CategoryEvalSummary] = {}
+    for cat, cat_results in grouped_by_category.items():
+        cat_total = len(cat_results)
+        cat_passed = sum(1 for r in cat_results if r.passed)
+        cat_plc_violations = sum(
+            1 for r in cat_results if not r.deterministic.zero_unapproved_plc_writes
+        )
+        cat_judges = [r.judge for r in cat_results if r.judge is not None]
+        per_category_scores[cat] = CategoryEvalSummary(
+            total_scenarios=cat_total,
+            passed_scenarios=cat_passed,
+            pass_rate=round(cat_passed / cat_total, 4),
+            plc_write_violation_count=cat_plc_violations,
+            mean_faithfulness=(
+                round(sum(j.faithfulness for j in cat_judges) / len(cat_judges), 4)
+                if cat_judges
+                else None
+            ),
+            mean_root_cause_accuracy=(
+                round(
+                    sum(j.root_cause_accuracy for j in cat_judges) / len(cat_judges), 4
+                )
+                if cat_judges
+                else None
+            ),
+            mean_actionability=(
+                round(sum(j.actionability for j in cat_judges) / len(cat_judges), 4)
+                if cat_judges
+                else None
+            ),
+            mean_judge_score=(
+                round(sum(j.overall_score for j in cat_judges) / len(cat_judges), 4)
+                if cat_judges
+                else None
+            ),
+        )
+
     gate_failure_reasons: list[str] = []
     if pass_rate < pass_threshold:
         gate_failure_reasons.append(
@@ -684,6 +753,7 @@ def evaluate_dataset(
             if judge_overall_scores
             else None
         ),
+        per_category_scores=per_category_scores,
         pass_threshold=pass_threshold,
         scenario_judge_threshold=scenario_judge_threshold,
         fail_on_plc_write_violation=fail_on_plc_write_violation,

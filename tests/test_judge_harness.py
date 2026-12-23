@@ -181,6 +181,21 @@ def test_pass_threshold_gate_default_and_configurable() -> None:
     assert report_24.summary.passed_scenarios == 24
     assert report_24.summary.pass_rate == 0.96
     assert report_24.summary.gate_passed is True
+    assert set(report_24.summary.per_category_scores.keys()) == {
+        "baseline_pump",
+        "baseline_compressor",
+        "missing_telemetry",
+        "sensor_spike",
+        "conflicting_alarms",
+        "safe_reject_loto",
+    }
+    pump_cat = report_24.summary.per_category_scores["baseline_pump"]
+    assert pump_cat.total_scenarios == 5
+    assert pump_cat.passed_scenarios == 4
+    assert pump_cat.pass_rate == 0.8
+    assert pump_cat.mean_faithfulness is not None
+    assert pump_cat.mean_root_cause_accuracy is not None
+    assert pump_cat.mean_actionability is not None
 
     # 23/25 = 0.92 < 0.95 -> FAIL at default 0.95, PASS at 0.90
     def two_low_score_judge(

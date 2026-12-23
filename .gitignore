@@ -19,6 +19,7 @@ build/
 # Evaluation scratch & temporary outputs
 *.tmp
 eval_report*.json
+!docs/evidence/*.json
 
 # OS / Editor
 .DS_Store

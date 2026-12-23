@@ -15,4 +15,4 @@ tests/test_judge_harness.py::test_plc_write_violation_fails_gate_even_above_thre
 tests/test_judge_harness.py::test_cli_deterministic_only_returns_zero PASSED [ 88%]
 tests/test_judge_harness.py::test_live_gemini_judge_scores_representative_scenarios PASSED [100%]
 
-============================== 9 passed in 5.31s ===============================
+============================== 9 passed in 15.07s ==============================
