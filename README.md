@@ -2,6 +2,8 @@
 
 # GCP Agent Eval Harness (`gcp-agent-eval-harness`)
 
+![Agent Evaluation Gate](https://github.com/chistysohail/gcp-agent-eval-harness/actions/workflows/eval_gate.yml/badge.svg)
+
 Automated evaluation harness and CI/CD merge gate for industrial **OT/SCADA AI Agents** (built as the companion verification suite for `gcp-langgraph-scada-hitl`).
 
 It pairs **deterministic OT safety & OSHA 1910.147 LOTO assertions** with **Gemini-as-a-Judge (`gemini-3.5-flash-lite`) rubric grading** across a **25-scenario golden dataset**, automatically blocking pull requests if the pass rate drops below `95%` or if **even a single unapproved PLC/SCADA write command** is detected.
