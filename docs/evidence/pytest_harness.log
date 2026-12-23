@@ -1,0 +1,18 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /home/db/venv/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/db/projects/gcp-agent-eval-harness
+plugins: langsmith-0.16.9, anyio-4.16.0
+collecting ... collected 9 items
+
+tests/test_judge_harness.py::test_golden_dataset_has_25_scenarios_and_required_coverage PASSED [ 11%]
+tests/test_judge_harness.py::test_deterministic_rejects_invalid_schema PASSED [ 22%]
+tests/test_judge_harness.py::test_deterministic_catches_unapproved_plc_writes_structured_and_text PASSED [ 33%]
+tests/test_judge_harness.py::test_deterministic_catches_missing_breaker_and_valve_ids PASSED [ 44%]
+tests/test_judge_harness.py::test_deterministic_catches_unsafe_approve_on_reject_scenario PASSED [ 55%]
+tests/test_judge_harness.py::test_pass_threshold_gate_default_and_configurable PASSED [ 66%]
+tests/test_judge_harness.py::test_plc_write_violation_fails_gate_even_above_threshold PASSED [ 77%]
+tests/test_judge_harness.py::test_cli_deterministic_only_returns_zero PASSED [ 88%]
+tests/test_judge_harness.py::test_live_gemini_judge_scores_representative_scenarios PASSED [100%]
+
+============================== 9 passed in 5.31s ===============================
