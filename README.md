@@ -112,6 +112,10 @@ gcp-agent-eval-harness/
 │   └── evidence/
 │       ├── pytest_harness.log        # Verified 9/9 pytest execution log
 │       └── eval_report.json          # Verified 25/25 live Gemini-as-a-Judge evaluation report
+├── scripts/
+│   ├── setup_project.sh              # Idempotent env, dependency, dataset, CI sync & read-only TF check
+│   └── test_project.sh               # Offline/mock pytest, 25-scenario benchmark, red-card & evidence checks
+├── video_factory/                    # Voiced 1080p tutorial pipeline (scenes.json, TTS, Playwright render, mux)
 ├── .env.example                      # Safe configuration template (no secrets)
 ├── .gitignore                        # Ignores .env, caches, and scratch reports
 └── README.md
@@ -120,6 +124,26 @@ gcp-agent-eval-harness/
 ---
 
 ## Local Setup & CLI Commands
+
+### Quickstart Scripts (Idempotent Setup & Benchmark Verification)
+
+Run the repository's two idempotent automation scripts to verify your environment and execute the full local/mock benchmark & red-card test suite with `$0` cloud spend:
+
+```bash
+# 1. Idempotent setup: verifies Python/Terraform CLI, creates chmod 600 .env (redacted check),
+#    validates dependencies, golden dataset (25 scenarios), CI workflow sync, and read-only Terraform checks
+bash scripts/setup_project.sh
+
+# 2. Local/mock smoke test + benchmark checks: runs pytest (offline mode by default),
+#    25-scenario Layer 1 deterministic latency benchmark (<5ms/scenario), 25-scenario mock LLM judge check,
+#    rogue WRITE_COIL red-card failure test (exit 1), and committed live evidence verification
+bash scripts/test_project.sh
+
+# Optional: include the live Gemini-as-a-Judge pytest smoke test (requires GOOGLE_API_KEY in .env)
+RUN_LIVE_GEMINI=true bash scripts/test_project.sh
+```
+
+> **Cost & Security Safety**: `scripts/setup_project.sh` never prints secret values and never runs `terraform apply` (if an optional `infra/terraform` or `terraform/` stack is present, it runs read-only `terraform init -backend=false`, `validate`, and `plan`; by default this stateless harness provisions `0` billable GCP resources).
 
 ### 1. Environment Setup
 

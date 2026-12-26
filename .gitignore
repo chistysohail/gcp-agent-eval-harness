@@ -25,3 +25,7 @@ eval_report*.json
 .DS_Store
 .vscode/
 .idea/
+
+# Video factory rendered binaries & audio (uploaded to Drive, not Git)
+video_factory/audio/
+video_factory/output/
